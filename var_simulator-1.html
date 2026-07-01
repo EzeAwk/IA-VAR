@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>VAR IA · Simulador</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { height:100%; background:#050a0f; color:#fff; font-family:'Segoe UI',sans-serif; }
+body { display:flex; flex-direction:column; overflow:hidden; }
+
+/* === CANVAS === */
+#canvas-container {
+  position:relative; flex:0 0 44vh; min-height:180px;
+}
+#canvas-container canvas { width:100%!important; height:100%!important; display:block; }
+#canvas-container::after {
+  content:''; position:absolute; inset:0; pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,0,0,0.06) 3px,rgba(0,0,0,0.06) 4px);
+}
+
+/* HUD */
+#hud {
+  position:absolute; top:0; left:0; right:0;
+  display:flex; justify-content:space-between; align-items:center;
+  padding:10px 14px;
+  background:linear-gradient(180deg,rgba(0,0,0,0.75) 0%,transparent 100%);
+  z-index:2;
+}
+.hud-badge {
+  font-size:10px; letter-spacing:2px; font-weight:700;
+  padding:4px 10px; border:1px solid; border-radius:2px;
+}
+.hud-badge.var  { color:#00d4ff; border-color:#00d4ff; text-shadow:0 0 8px #00d4ff; }
+.hud-badge.sc   { color:#ffd700; border-color:#ffd700; }
+.hud-badge.live { color:#ff3333; border-color:#ff3333; animation:blink 1s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* scan line */
+#scan-line {
+  position:absolute; left:0; right:0; height:3px;
+  background:linear-gradient(90deg,transparent 0%,#00d4ff 40%,#fff 50%,#00d4ff 60%,transparent 100%);
+  top:0; opacity:0; pointer-events:none; z-index:3;
+}
+#scan-line.scanning { animation:scan 1s ease-in-out forwards; }
+@keyframes scan { 0%{top:0;opacity:1} 100%{top:100%;opacity:0.2} }
+
+/* === BOTTOM PANEL === */
+#panel {
+  flex:1; overflow-y:auto; overflow-x:hidden;
+  padding:12px 16px 20px;
+  background:linear-gradient(180deg,#050a0f 0%,#071220 100%);
+  -webkit-overflow-scrolling:touch;
+}
+
+#scene-title {
+  font-size:16px; font-weight:800; color:#fff; margin-bottom:4px;
+  text-transform:uppercase; letter-spacing:1px;
+}
+#scene-desc {
+  font-size:13px; color:#7a9ab0; line-height:1.55; margin-bottom:14px;
+}
+
+/* decision buttons */
+#decision-area { display:flex; gap:10px; margin-bottom:14px; }
+.dec-btn {
+  flex:1; padding:15px 8px; border:2px solid; border-radius:8px;
+  font-size:14px; font-weight:700; letter-spacing:1px; cursor:pointer;
+  background:transparent; transition:all 0.18s; text-transform:uppercase;
+  -webkit-tap-highlight-color:transparent;
+}
+.dec-btn.falta    { color:#ff4455; border-color:#ff4455; }
+.dec-btn.no-falta { color:#00cc66; border-color:#00cc66; }
+.dec-btn.falta.selected    { background:#ff4455; color:#fff; box-shadow:0 0 18px rgba(255,68,85,0.5); }
+.dec-btn.no-falta.selected { background:#00cc66; color:#fff; box-shadow:0 0 18px rgba(0,204,102,0.5); }
+.dec-btn:disabled { opacity:0.35; cursor:not-allowed; }
+
+/* VAR verdict panel */
+#var-panel {
+  background:#07151f; border:1px solid #14303f;
+  border-left:3px solid #00d4ff;
+  border-radius:8px; padding:14px; margin-bottom:14px;
+  display:none; animation:fadeUp 0.35s ease;
+}
+@keyframes fadeUp { from{transform:translateY(14px);opacity:0} to{transform:translateY(0);opacity:1} }
+#var-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+#var-title   { font-size:10px; letter-spacing:2px; font-weight:700; color:#00d4ff; }
+#var-result  { font-size:15px; font-weight:700; margin-bottom:8px; line-height:1.4; }
+#var-result.correct { color:#00cc66; }
+#var-result.wrong   { color:#ff4455; }
+#var-analysis { font-size:12px; color:#7a9ab0; line-height:1.65; margin-bottom:10px; }
+#var-ai-tag   { font-size:9px; color:#ffd700; letter-spacing:1px; opacity:0.65; }
+
+/* next button */
+#next-btn {
+  width:100%; padding:15px; border:none; border-radius:8px;
+  background:linear-gradient(135deg,#00d4ff,#0066ff);
+  color:#fff; font-size:13px; font-weight:700; letter-spacing:2px;
+  cursor:pointer; text-transform:uppercase; display:none;
+  transition:transform 0.1s, opacity 0.2s;
+  -webkit-tap-highlight-color:transparent;
+}
+#next-btn:active { transform:scale(0.98); }
+
+/* === RESULTS === */
+#results {
+  display:none; flex-direction:column; align-items:center;
+  padding:24px 20px; text-align:center;
+}
+#results h2      { font-size:22px; font-weight:900; color:#00d4ff; letter-spacing:2px; margin-bottom:4px; }
+#score-big       { font-size:72px; font-weight:900; color:#ffd700; line-height:1; margin:10px 0; }
+#score-sub       { font-size:12px; color:#4a6a7a; letter-spacing:1px; margin-bottom:16px; }
+#result-rank     { font-size:18px; font-weight:700; color:#fff; margin-bottom:8px; }
+#result-msg      { font-size:13px; color:#7a9ab0; line-height:1.6; max-width:280px; margin-bottom:24px; }
+#restart-btn {
+  padding:15px 36px; background:#ffd700; border:none; border-radius:8px;
+  color:#000; font-size:13px; font-weight:700; letter-spacing:2px; cursor:pointer;
+  text-transform:uppercase;
+}
+
+/* === INTRO === */
+#intro {
+  position:fixed; inset:0; z-index:20;
+  background:rgba(5,10,15,0.97);
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  padding:32px 24px; text-align:center;
+}
+.intro-badge { font-size:10px; letter-spacing:3px; color:#ffd700; margin-bottom:12px; }
+#intro h1   { font-size:38px; font-weight:900; color:#00d4ff; letter-spacing:3px; line-height:1; }
+.intro-sub  { font-size:11px; letter-spacing:2px; color:#4a6a7a; margin:6px 0 20px; }
+.intro-features { display:flex; flex-direction:column; gap:8px; margin-bottom:28px; width:100%; max-width:300px; }
+.feat { display:flex; align-items:center; gap:10px; background:#0a1a2a; border-radius:6px; padding:10px 14px; font-size:13px; color:#c0d8e8; }
+.feat span { font-size:18px; }
+#start-btn {
+  padding:16px 40px; background:#00d4ff; border:none; border-radius:8px;
+  color:#000; font-size:14px; font-weight:800; letter-spacing:2px; cursor:pointer;
+  text-transform:uppercase; box-shadow:0 0 28px rgba(0,212,255,0.45);
+  -webkit-tap-highlight-color:transparent;
+}
+
+/* scrollbar */
+#panel::-webkit-scrollbar { width:3px; }
+#panel::-webkit-scrollbar-thumb { background:#14303f; border-radius:2px; }
+</style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div class="hud-badge var">▶ VAR IA</div>
+    <div class="hud-badge sc" id="scene-counter">JUGADA 1 / 3</div>
+    <div class="hud-badge live">● EN VIVO</div>
+  </div>
+  <div id="scan-line"></div>
+</div>
+
+<div id="panel">
+  <div id="game-area">
+    <div id="scene-title">—</div>
+    <div id="scene-desc"></div>
+    <div id="decision-area">
+      <button class="dec-btn falta"    onclick="decide(true)">⚠️ FALTA</button>
+      <button class="dec-btn no-falta" onclick="decide(false)">✅ LIMPIO</button>
+    </div>
+    <div id="var-panel">
+      <div id="var-header">
+        <span>🤖</span>
+        <span id="var-title">ANÁLISIS VAR · IA ARBITRAL 2040</span>
+      </div>
+      <div id="var-result"></div>
+      <div id="var-analysis"></div>
+      <div id="var-ai-tag">⚡ NEXUS-REF v4.0 · 847 CÁMARAS · 0.003s</div>
+    </div>
+    <button id="next-btn" onclick="nextScene()">—</button>
+  </div>
+
+  <div id="results">
+    <h2>REVISIÓN FINAL</h2>
+    <div id="score-big">0/3</div>
+    <div id="score-sub">coincidencias con el VAR IA</div>
+    <div id="result-rank"></div>
+    <div id="result-msg"></div>
+    <button id="restart-btn" onclick="restart()">🔄 JUGAR DE NUEVO</button>
+  </div>
+</div>
+
+<div id="intro">
+  <div class="intro-badge">⚽ FERIA DE CIENCIAS · IA &amp; FÚTBOL</div>
+  <h1>VAR IA</h1>
+  <div class="intro-sub">ÁRBITRO ARTIFICIAL · AÑO 2040</div>
+  <div class="intro-features">
+    <div class="feat"><span>🎮</span> 3 jugadas polémicas del Mundial</div>
+    <div class="feat"><span>🧠</span> Decidís: ¿falta o juego limpio?</div>
+    <div class="feat"><span>📡</span> El VAR IA revela el análisis real</div>
+  </div>
+  <button id="start-btn" onclick="startGame()">▶ INICIAR PARTIDO</button>
+</div>
+
+<script>
+// ========== SCENE DATA ==========
+const SCENES = [
+  {
+    title: "Entrada por detrás",
+    desc: "El defensor llega tarde con los tapones por delante. El delantero ya tocó el balón pero recibe el golpe en el talón. ¿Es falta?",
+    isFalta: true,
+    varAnalysis: "Contacto detectado: 94% probabilidad de falta. El defensor llega 0.3s después de que el delantero toca la pelota. Los sensores registran 180 N de fuerza sobre el talón. Trayectoria del pie muestra impacto intencional. ✔ PENAL confirmado.",
+    setup(o) {
+      o.defender.position.set(-1.4, 0, 0);
+      o.defender.rotation.y = 0;
+      o.attacker.position.set(0.5, 0, 0);
+      o.attacker.rotation.y = Math.PI;
+      o.ball.position.set(1.1, 0.15, 0);
+      slideAnim(o.defender, o.attacker);
+    }
+  },
+  {
+    title: "Simulación en el área",
+    desc: "Pequeño roce en la camiseta dentro del área y el delantero cae dramáticamente pidiendo penal. ¿Es falta real?",
+    isFalta: false,
+    varAnalysis: "Biomecánica: contacto de solo 12 N — insuficiente para derribar 78 kg. La caída muestra 3 marcadores de simulación: brazos abiertos, giro exagerado, piernas elevadas. ✘ SIMULACIÓN confirmada. Tarjeta amarilla al atacante.",
+    setup(o) {
+      o.defender.position.set(0.3, 0, 0.4);
+      o.defender.rotation.y = -0.4;
+      o.attacker.position.set(0, 0, 0);
+      o.attacker.rotation.y = 0.2;
+      o.ball.position.set(-0.8, 0.15, 0.2);
+      fallAnim(o.attacker);
+    }
+  },
+  {
+    title: "Offside milimétrico",
+    desc: "El delantero recibe un pase en profundidad. El defensor parece estar al mismo nivel. A simple vista es imposible saberlo. ¿Offside?",
+    isFalta: true,
+    varAnalysis: "Sistema semiautomático: 29 puntos corporales analizados. El hombro del atacante está 4.7 cm adelantado en el frame exacto del pase. Precisión: 99.97%. ✔ OFFSIDE confirmado. Gol anulado.",
+    setup(o) {
+      o.defender.position.set(1.1, 0, 0.15);
+      o.defender.rotation.y = Math.PI;
+      o.attacker.position.set(1.35, 0, -0.15);
+      o.attacker.rotation.y = Math.PI;
+      o.ball.position.set(-1.2, 0.15, 0);
+      runAnim(o.attacker, o.ball);
+    }
+  }
+];
+
+// ========== STATE ==========
+let currentScene = 0, score = 0, answered = false;
+let renderer, camera, scene3;
+let animIds = [];
+const O = {}; // scene objects: attacker, defender, ball, varLines
+
+// ========== THREE INIT ==========
+function initThree() {
+  const canvas = document.getElementById('c');
+  const cont   = document.getElementById('canvas-container');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setClearColor(0x050a0f, 1);
+
+  const W = cont.clientWidth, H = cont.clientHeight;
+  renderer.setSize(W, H);
+
+  camera = new THREE.PerspectiveCamera(52, W/H, 0.1, 60);
+  camera.position.set(0, 4, 6.5);
+  camera.lookAt(0, 0.5, 0);
+
+  scene3 = new THREE.Scene();
+  scene3.fog = new THREE.FogExp2(0x050a0f, 0.055);
+
+  // Lights
+  scene3.add(new THREE.AmbientLight(0x334455, 1.2));
+
+  const key = new THREE.SpotLight(0xffffff, 1.8, 30, Math.PI/5, 0.4);
+  key.position.set(2, 9, 3);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024,1024);
+  scene3.add(key);
+
+  const fill = new THREE.DirectionalLight(0x4488aa, 0.6);
+  fill.position.set(-4, 5, -2);
+  scene3.add(fill);
+
+  const rim = new THREE.DirectionalLight(0x00d4ff, 0.3);
+  rim.position.set(0, 3, -6);
+  scene3.add(rim);
+
+  buildPitch();
+  O.attacker = buildPlayer(0x1144cc, 0xffd700); // blue + gold
+  O.defender = buildPlayer(0xcc1111, 0xffffff); // red + white
+  O.ball     = buildBall();
+  scene3.add(O.attacker, O.defender, O.ball);
+
+  // VAR overlay lines
+  O.varMat = new THREE.LineBasicMaterial({ color:0x00d4ff, transparent:true, opacity:0 });
+  const vg = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-3,0.02,0), new THREE.Vector3(3,0.02,0)
+  ]);
+  O.varLine = new THREE.Line(vg, O.varMat);
+  scene3.add(O.varLine);
+
+  window.addEventListener('resize', () => {
+    const W = cont.clientWidth, H = cont.clientHeight;
+    renderer.setSize(W, H);
+    camera.aspect = W/H;
+    camera.updateProjectionMatrix();
+  });
+
+  loopRender();
+}
+
+// ========== PITCH ==========
+function buildPitch() {
+  const mat0 = new THREE.MeshLambertMaterial({ color:0x1a4d1a });
+  const mat1 = new THREE.MeshLambertMaterial({ color:0x1e581e });
+  const pitchW = 16, pitchD = 11;
+
+  const base = new THREE.Mesh(new THREE.PlaneGeometry(pitchW, pitchD), mat0);
+  base.rotation.x = -Math.PI/2; base.receiveShadow = true;
+  scene3.add(base);
+
+  // alternating stripes
+  for (let i = -4; i <= 4; i++) {
+    const s = new THREE.Mesh(new THREE.PlaneGeometry(1.7, pitchD), i%2===0 ? mat0 : mat1);
+    s.rotation.x = -Math.PI/2; s.position.set(i*1.8, 0.001, 0);
+    scene3.add(s);
+  }
+
+  // lines
+  const lm = new THREE.LineBasicMaterial({ color:0xffffff, transparent:true, opacity:0.75 });
+  function line(pts) { return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p=>new THREE.Vector3(...p))), lm); }
+
+  // penalty box
+  scene3.add(line([[-3,-0.01,-2.5],[3,-0.01,-2.5],[3,-0.01,2.5],[-3,-0.01,2.5],[-3,-0.01,-2.5]]));
+  // goal area
+  scene3.add(line([[-1.5,-0.01,-2.5],[1.5,-0.01,-2.5],[1.5,-0.01,-1.5],[-1.5,-0.01,-1.5],[-1.5,-0.01,-2.5]]));
+  // halfway
+  scene3.add(line([[0,-0.01,-5.5],[0,-0.01,5.5]]));
+  // sidelines
+  scene3.add(line([[-8,-0.01,-5.5],[8,-0.01,-5.5],[8,-0.01,5.5],[-8,-0.01,5.5],[-8,-0.01,-5.5]]));
+  // penalty spot
+  const spot = new THREE.Mesh(new THREE.CircleGeometry(0.09,12), new THREE.MeshLambertMaterial({color:0xffffff}));
+  spot.rotation.x = -Math.PI/2; spot.position.set(0,0.005,0.8);
+  scene3.add(spot);
+
+  // goal posts
+  const pm = new THREE.MeshLambertMaterial({ color:0xffffff });
+  [-1.1, 1.1].forEach(x => {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,2,8), pm);
+    p.position.set(x, 1, -2.55); scene3.add(p);
+  });
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,2.25,8), pm);
+  bar.rotation.z = Math.PI/2; bar.position.set(0,2,-2.55);
+  scene3.add(bar);
+
+  // net (simple lines)
+  const nm = new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:0.2});
+  for (let x = -1; x <= 1; x += 0.25) {
+    scene3.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x,0,-2.55),new THREE.Vector3(x,1.95,-2.55),new THREE.Vector3(x,2,-3.3)]),nm));
+  }
+}
+
+// ========== REALISTIC PLAYER ==========
+function buildPlayer(shirtColor, shortColor) {
+  const g = new THREE.Group();
+
+  const skin  = new THREE.MeshLambertMaterial({ color:0xe8c49a });
+  const shirt = new THREE.MeshLambertMaterial({ color:shirtColor });
+  const short = new THREE.MeshLambertMaterial({ color:shortColor });
+  const sock  = new THREE.MeshLambertMaterial({ color:shirtColor });
+  const boot  = new THREE.MeshLambertMaterial({ color:0x111111 });
+  const hair  = new THREE.MeshLambertMaterial({ color:0x1a0800 });
+
+  // Torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.15,0.54,10), shirt);
+  torso.position.y = 0.9; g.add(torso);
+
+  // Chest detail (number patch shape)
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.14,0.14,0.01), new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:0.18}));
+  chest.position.set(0,0.97,0.19); g.add(chest);
+
+  // Pelvis
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.165,0.19,0.22,10), short);
+  pelvis.position.y = 0.59; g.add(pelvis);
+
+  // Neck
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.14,8), skin);
+  neck.position.y = 1.18; g.add(neck);
+
+  // Head
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.175,14,12), skin);
+  head.scale.y = 1.15; head.position.y = 1.43; g.add(head);
+
+  // Hair (cap on top of head)
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.178,14,8,0,Math.PI*2,0,Math.PI*0.45), hair);
+  hairCap.position.y = 1.52; g.add(hairCap);
+
+  // Eyes
+  const eyeM = new THREE.MeshLambertMaterial({color:0x111111});
+  [-0.065, 0.065].forEach(x => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025,6,6), eyeM);
+    eye.position.set(x, 1.45, 0.165); g.add(eye);
+  });
+
+  // Shoulders (epaulettes)
+  [-1,1].forEach(side => {
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.09,8,6), shirt);
+    sh.position.set(side*0.24, 1.08, 0); g.add(sh);
+  });
+
+  // Arms
+  [-1,1].forEach(side => {
+    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.065,0.32,8), shirt);
+    upperArm.position.set(side*0.29, 0.88, 0);
+    upperArm.rotation.z = side * 0.25; g.add(upperArm);
+
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.065,8,6), skin);
+    elbow.position.set(side*0.32, 0.69, 0); g.add(elbow);
+
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.05,0.28,8), skin);
+    forearm.position.set(side*0.33, 0.53, 0);
+    forearm.rotation.z = side * 0.15; g.add(forearm);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06,8,6), skin);
+    hand.position.set(side*0.34, 0.37, 0); g.add(hand);
+  });
+
+  // Legs
+  [-1,1].forEach(side => {
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.085,0.38,8), short);
+    thigh.position.set(side*0.1, 0.37, 0); g.add(thigh);
+
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.085,8,6), skin);
+    knee.position.set(side*0.1, 0.17, 0); g.add(knee);
+
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.072,0.058,0.34,8), sock);
+    shin.position.set(side*0.1, -0.02, 0); g.add(shin);
+
+    const ankle = new THREE.Mesh(new THREE.SphereGeometry(0.058,8,6), boot);
+    ankle.position.set(side*0.1, -0.2, 0); g.add(ankle);
+
+    // Boot
+    const bootMesh = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.1,0.26), boot);
+    bootMesh.position.set(side*0.1, -0.26, 0.06); g.add(bootMesh);
+  });
+
+  // shadow
+  g.traverse(c => { if(c.isMesh){ c.castShadow=true; c.receiveShadow=true; } });
+
+  // base y so feet touch ground
+  g.position.y = 0.26;
+  scene3.add(g);
+  return g;
+}
+
+// ========== BALL ==========
+function buildBall() {
+  const g = new THREE.Group();
+  const white = new THREE.MeshLambertMaterial({color:0xffffff});
+  const black = new THREE.MeshLambertMaterial({color:0x111111});
+
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.155,20,16), white);
+  g.add(sphere);
+
+  // pentagon patches (approximate with small discs)
+  const dirs = [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
+  dirs.forEach(d => {
+    const patch = new THREE.Mesh(new THREE.CircleGeometry(0.065,5), black);
+    patch.position.set(d[0]*0.155, d[1]*0.155, d[2]*0.155);
+    patch.lookAt(d[0]*2, d[1]*2, d[2]*2);
+    g.add(patch);
+  });
+
+  g.position.y = 0.155;
+  g.castShadow = true;
+  scene3.add(g);
+  return g;
+}
+
+// ========== ANIMATIONS ==========
+function clearAnims() { animIds.forEach(cancelAnimationFrame); animIds = []; }
+
+function slideAnim(def, att) {
+  let t=0, loopTimer;
+  const startX = -2.2;
+  def.position.x = startX;
+  function step() {
+    t += 0.014;
+    def.position.x = startX + t*2.1;
+    def.rotation.z = -0.55 + t*0.18;
+    def.position.y = 0.26 - Math.min(t*0.3, 0.18);
+    if (t < 1) { animIds.push(requestAnimationFrame(step)); }
+    else { def.rotation.z = 0; def.position.y = 0.26; loopTimer = setTimeout(()=>{ t=0; def.position.x=startX; step(); },1600); }
+  }
+  animIds.push(requestAnimationFrame(step));
+}
+
+function fallAnim(att) {
+  let t=0;
+  const sy = att.position.y;
+  function step() {
+    t += 0.018;
+    att.rotation.z = Math.sin(t*1.8)*0.5*Math.min(t,1);
+    att.position.y = sy - Math.max(0,(t-0.6)*0.22);
+    if (t < 2.8) { animIds.push(requestAnimationFrame(step)); }
+    else { att.rotation.z=0; att.position.y=sy; t=0; setTimeout(step,900); }
+  }
+  animIds.push(requestAnimationFrame(step));
+}
+
+function runAnim(att, ball) {
+  let t=0;
+  function step() {
+    t += 0.013;
+    const x = -1.5 + t*2.8;
+    ball.position.x = x - 0.25;
+    att.position.x  = x;
+    att.position.y  = 0.26 + Math.abs(Math.sin(t*7))*0.045;
+    att.rotation.y  = Math.PI;
+    if (t < 1) { animIds.push(requestAnimationFrame(step)); }
+    else { t=0; setTimeout(step, 600); }
+  }
+  animIds.push(requestAnimationFrame(step));
+}
+
+// ========== RENDER LOOP ==========
+let camAngle = 0;
+function loopRender() {
+  requestAnimationFrame(loopRender);
+  camAngle += 0.0025;
+  camera.position.x = Math.sin(camAngle) * 0.8;
+  camera.position.z = 6.5 + Math.cos(camAngle*0.7)*0.3;
+  camera.lookAt(0, 0.8, 0);
+  renderer.render(scene3, camera);
+}
+
+// ========== GAME LOGIC ==========
+function loadScene(idx) {
+  clearAnims(); answered = false;
+  const s = SCENES[idx];
+
+  // reset transforms
+  [O.attacker, O.defender].forEach(p => {
+    p.position.set(0,0.26,0); p.rotation.set(0,0,0);
+  });
+  O.ball.position.set(0, 0.155, 0);
+  O.varMat.opacity = 0;
+
+  s.setup(O);
+
+  document.getElementById('scene-title').textContent = s.title;
+  document.getElementById('scene-desc').textContent  = s.desc;
+  document.getElementById('scene-counter').textContent = `JUGADA ${idx+1} / 3`;
+  document.getElementById('var-panel').style.display  = 'none';
+  document.getElementById('next-btn').style.display   = 'none';
+
+  // scroll panel to top
+  document.getElementById('panel').scrollTop = 0;
+
+  // reset buttons
+  document.querySelectorAll('.dec-btn').forEach(b => {
+    b.classList.remove('selected'); b.disabled = false; b.style.opacity='1';
+  });
+}
+
+function decide(playerSaysFalta) {
+  if (answered) return;
+  answered = true;
+  const s = SCENES[currentScene];
+  const correct = (playerSaysFalta === s.isFalta);
+  if (correct) score++;
+
+  // disable + highlight buttons
+  document.querySelectorAll('.dec-btn').forEach(b => { b.disabled=true; b.style.opacity='0.35'; });
+  const chosen = playerSaysFalta
+    ? document.querySelector('.dec-btn.falta')
+    : document.querySelector('.dec-btn.no-falta');
+  chosen.classList.add('selected'); chosen.style.opacity='1';
+
+  // scan line
+  const sl = document.getElementById('scan-line');
+  sl.classList.remove('scanning'); void sl.offsetWidth; sl.classList.add('scanning');
+
+  // VAR lines glow
+  O.varMat.opacity = 0.7;
+  O.varLine.position.z = s.isFalta ? 0 : 0.5;
+
+  setTimeout(() => {
+    const vp = document.getElementById('var-panel');
+    vp.style.display = 'block';
+    document.getElementById('var-result').textContent =
+      correct
+        ? `✅ ¡Coincidís con el VAR IA! ${s.isFalta ? 'Era falta.' : 'Era juego limpio.'}`
+        : `❌ El VAR IA no coincide. ${s.isFalta ? 'Era falta.' : 'Era juego limpio.'}`;
+    document.getElementById('var-result').className = correct ? 'correct' : 'wrong';
+    document.getElementById('var-analysis').textContent = s.varAnalysis;
+
+    const nb = document.getElementById('next-btn');
+    nb.style.display = 'block';
+    nb.textContent = currentScene < 2 ? 'SIGUIENTE JUGADA →' : '🏁 VER RESULTADO FINAL';
+
+    // scroll so next-btn is visible
+    setTimeout(() => {
+      nb.scrollIntoView({ behavior:'smooth', block:'nearest' });
+    }, 200);
+  }, 1300);
+}
+
+function nextScene() {
+  currentScene++;
+  if (currentScene >= SCENES.length) { showResults(); }
+  else { loadScene(currentScene); }
+}
+
+function showResults() {
+  document.getElementById('game-area').style.display = 'none';
+  document.getElementById('results').style.display   = 'flex';
+  document.getElementById('score-big').textContent   = `${score}/3`;
+
+  const ranks = [
+    { rank:'🟡 Árbitro Novato',       msg:'El VAR IA fue más preciso esta vez. Con práctica vas a mejorar tu ojo arbitral.' },
+    { rank:'🔵 Asistente de Árbitro', msg:'¡Buen ojo! Coincidís con el VAR en algunas jugadas clave. Seguí entrenando.' },
+    { rank:'🟢 Árbitro Profesional',  msg:'¡Casi perfecto! Tenés visión de árbitro de élite. El VAR IA apenas te ganó.' },
+    { rank:'🏆 Nivel NEXUS-REF',      msg:'¡100% de coincidencia con el sistema VAR IA! ¿Sos humano o ya sos IA?' }
+  ];
+  const r = ranks[score];
+  document.getElementById('result-rank').textContent = r.rank;
+  document.getElementById('result-msg').textContent  = r.msg;
+  document.getElementById('panel').scrollTop = 0;
+}
+
+function startGame() {
+  document.getElementById('intro').style.display = 'none';
+  loadScene(0);
+}
+
+function restart() {
+  currentScene=0; score=0; answered=false;
+  document.getElementById('results').style.display   = 'none';
+  document.getElementById('game-area').style.display = 'block';
+  loadScene(0);
+}
+
+// Init
+initThree();
+</script>
+</body>
+</html>
